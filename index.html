@@ -122,7 +122,7 @@ const SB_URL='https://vjjvrnpmfwjxkkrltefh.supabase.co';
 const SB_KEY='sb_publishable_VzVuDeRk6repPp8Qj1LZKw_IaebK0z5'; // publishable key: safe in browser code; access is enforced by database rules
 const sb=supabase.createClient(SB_URL,SB_KEY);
 let canUpload=false, user=null, H=null, scope='ALL', state='KL', topNh=5, chartH=null;
-let db={rtos:{},yearly:{}}, chart=null, topN=5, gmode='vol', rtoDetail='split', chartX=null, xsMaker='', xsMeasure='units', xsTop=8;
+let db={rtos:{},yearly:{}}, chart=null, topN=5, gmode='vol', rtoDetail='main', chartX=null, xsMaker='', xsMeasure='units', xsTop=8;
 
 const $=id=>document.getElementById(id);
 const fmt=n=>Number(n||0).toLocaleString('en-IN');
@@ -251,6 +251,9 @@ async function handleFiles(files){
           if(st==='KL'){out.push(`<div class="err">– Kerala's 2021–2025 history is already built into the site; file ignored</div>`);continue}
           const code=st+':Y',ex=db.yearly[st],asof=today,last=y.years[y.years.length-1];
           if(ex&&ex.asof>asof){out.push(`<div class="err">– ${STATES[st]}: older than loaded data – kept the newer data</div>`);continue}
+          if(ex){const T=(ys,mk)=>Object.fromEntries(ys.map((yy,i)=>[yy,Object.values(mk).reduce((a,v)=>a+(v[i]||0),0)])),a=T(yearsOf(ex),ex.makers),b=T(y.years,y.makers);
+            const bad=Object.keys(b).filter(yy=>a[yy]!=null&&b[yy]<a[yy]).map(yy=>`${yy}: ${fmt(b[yy])} is lower than the ${fmt(a[yy])} already loaded`);
+            if(bad.length){out.push(`<div class="err">✗ ${STATES[st]} (yearly): not loaded – figures are lower than the data already stored (${bad.slice(0,3).join('; ')}). Existing data kept.</div>`);continue}}
           const row={code,name:STATES[st],year:last,asof,uploaded:new Date().toISOString(),makers:y.makers};
           const {error}=await sb.from('rto_reports').upsert(row,{onConflict:'code'});
           if(error){out.push(`<div class="err">✗ ${STATES[st]} (yearly): ${error.message}</div>`);continue}
@@ -264,6 +267,11 @@ async function handleFiles(files){
         if(code==='KL:M'){out.push(`<div class="err">– Kerala whole-state monthly file ignored: Kerala is built from its individual RTO/SRTO files</div>`);continue}
         const note=(skipped[code]||[]).length?` <span class="sub">(older table${skipped[code].length>1?'s':''} ignored: ${skipped[code].map(dl).join(', ')})</span>`:'';
         if(ex&&ex.asof>asof){out.push(`<div class="err">– ${p.name} (${code}): file dated ${dl(asof)} is older than loaded data (${dl(ex.asof)}) – kept the newer data</div>`);continue}
+        if(ex&&ex.year===p.year){                       // same period: new figures must not be lower than the stored ones
+          const mt=o=>MONTHS.map((_,m)=>Object.values(o).reduce((a,v)=>a+(v[m]||0),0)),a=mt(ex.makers),b=mt(p.makers);
+          const bad=MONTHS.map((M,m)=>b[m]<a[m]?`${M}: ${fmt(b[m])} is lower than the ${fmt(a[m])} already loaded`:null).filter(Boolean);
+          if(bad.length){out.push(`<div class="err">✗ ${p.name} (${code.endsWith(':M')?'whole state':code}): not loaded – figures are lower than the data already stored (${bad.slice(0,3).join('; ')}${bad.length>3?`; +${bad.length-3} more`:''}). Existing data kept.</div>`);continue}
+        }
         const row={code,name:p.name,year:p.year,asof,uploaded:new Date().toISOString(),makers:p.makers};
         const {error}=await sb.from('rto_reports').upsert(row,{onConflict:'code'});
         if(error){out.push(`<div class="err">✗ ${p.name} (${code}): ${error.message}</div>`);continue}
@@ -278,7 +286,28 @@ async function handleFiles(files){
 
 /* ---------- aggregation ---------- */
 const everyRto=()=>Object.values(db.rtos).sort((a,b)=>a.code.localeCompare(b.code));   // all states
-const allRtos=()=>{const l=everyRto().filter(r=>stateOf(r.code)===state),real=l.filter(r=>!r.code.endsWith(':M'));return real.length?real:l};   // office files win over a whole-state file                          // selected state only
+const rtosOf=st=>{const l=everyRto().filter(r=>stateOf(r.code)===st),real=l.filter(r=>!r.code.endsWith(':M'));return real.length?real:l};   // office files win over a whole-state file
+const allRtos=()=>rtosOf(state);
+const dayOfYear=d=>{const t=new Date(d+'T00:00');return Math.round((t-new Date(t.getFullYear(),0,0))/864e5)};
+const gHtml=p=>p==null?'<span class="sub">–</span>':`<span class="${p>=0?'up':'down'}">${p>=0?'▲':'▼'} ${Math.abs(p).toFixed(1)}%</span>`;
+// 2026 year-to-date for a state (Kerala: optionally limited to a main-RTO scope). Growth compares DAILY AVERAGES with the last full
+// year, using the same offices for the base, so part-year / partial-coverage data is not compared with full-year totals.
+function live26(st,sc){
+  const KL=st==='KL';if((KL&&!H)||!everyRto().length)return null;
+  const ys=KL?H.years:(db.yearly[st]?yearsOf(db.yearly[st]):[]),L=ys.length-1;
+  const yr=refMonth().year;let rows=[],base={},baseOk=false,of=null;
+  if(KL){const offs=H.offices.filter(o=>!sc||sc==='ALL'||o.p===sc);of=offs.length;
+    offs.forEach(o=>{const r=db.rtos[o.c];if(r&&r.year===yr){rows.push(r);for(const [ix,v] of Object.entries(o.m)){const k=H.makers[+ix];base[k]=(base[k]||0)+v[L]}}});baseOk=true}
+  else{rows=rtosOf(st).filter(r=>r.year===yr);const y=db.yearly[st];
+    if(y&&rows.length&&rows.every(r=>r.code.endsWith(':M'))){for(const [k,v] of Object.entries(y.makers))base[k]=v[v.length-1];baseOk=true}}
+  if(!rows.length)return null;
+  const mk={};rows.forEach(r=>{for(const [k,v] of Object.entries(r.makers))mk[k]=(mk[k]||0)+sumA(v)});
+  const asof=rows.map(r=>r.asof).sort().pop(),days=dayOfYear(asof),yd=(ys[L]%4===0)?366:365;
+  const g=k=>baseOk&&base[k]?((mk[k]||0)/days)/(base[k]/yd)*100-100:null;
+  const tot=sumA(Object.values(mk)),bt=sumA(Object.values(base));
+  return {n:rows.length,of,mk,tot,g,gTot:baseOk&&bt?((tot/days)/(bt/yd))*100-100:null,asof,year:yr,baseYear:ys[L],baseOk};
+}
+const lvNote=lv=>lv?`${lv.year} YTD covers ${lv.of!=null?`${lv.n} of ${lv.of} offices uploaded`:`${lv.n} uploaded office${lv.n===1?'':'s'}`} (to ${new Date(lv.asof+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short'})})${lv.of!=null&&lv.n<lv.of||lv.of==null&&!lv.baseOk?' – lower than the full-year figures until all offices are uploaded':''}. ${lv.baseOk?`Growth compares daily averages with ${lv.baseYear} for the same offices.`:'Growth is not shown: the uploaded offices cannot be compared with the whole-state yearly total.'}`:'';                          // selected state only
 const statesWithData=()=>new Set(['KL',...everyRto().map(r=>stateOf(r.code)),...Object.keys(db.yearly||{})]);       // Kerala always (built-in history)
 const nice=n=>n.replace(/\s+S?RTO\s*$/i,'').toLowerCase().replace(/(^|[\s-])\w/g,c=>c.toUpperCase());
 const officeType=r=>r.code.endsWith(':M')?'State':/SRTO\s*$/i.test(r.name)?'SRTO':'RTO';
@@ -465,7 +494,7 @@ function renderHist(){
   if(state!=='KL'){renderYearly();return}
   if(!H)return;
   const {offs,tot,mk,mkeys,offT,n}=histData(), L=n-1, ys=H.years;
-  const topL=[...mkeys].sort((a,b)=>mk[b][L]-mk[a][L])[0];
+  const topL=[...mkeys].sort((a,b)=>mk[b][L]-mk[a][L])[0],lv=live26(state,scope);
   const liveN=offs.filter(o=>liveYtd(o.c)!=null).length;
   const liveDate=liveN?new Date(latestAsof()+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short'}):'';
   let table;
@@ -484,7 +513,7 @@ function renderHist(){
     table=`<table><thead><tr><th class="l">Office</th>${ys.map(y=>`<th>${y}</th>`).join('')}<th>${ys[L]} vs ${ys[L-1]}</th><th title="2026 year to date, only where monthly data is uploaded">2026 YTD</th></tr></thead><tbody>${[...rt,...sr].map(row).join('')}</tbody>
       <tfoot><tr><td class="l">${scopeLabel()} – total</td>${tot.map(x=>`<td>${fmt(x)}</td>`).join('')}<td>${pchg(tot[L],tot[L-1])}</td><td>${lvAll.every(x=>x!=null)?fmt(sumA(lvAll)):'<span class="sub">–</span>'}</td></tr></tfoot></table>`;
   }
-  const mrows=mkeys.map(k=>`<tr><td class="l">${short(k)}</td>${mk[k].map(x=>`<td>${fmt(x)}</td>`).join('')}<td>${pchg(mk[k][L],mk[k][L-1])}</td><td><b>${fmt(sumA(mk[k]))}</b></td></tr>`).join('');
+  const mrows=mkeys.map(k=>`<tr><td class="l">${short(k)}</td>${mk[k].map(x=>`<td>${fmt(x)}</td>`).join('')}<td>${pchg(mk[k][L],mk[k][L-1])}</td><td><b>${fmt(sumA(mk[k]))}</b></td>${lv?`<td>${fmt(lv.mk[k]||0)}</td><td>${gHtml(lv.g(k))}</td>`:''}</tr>`).join('');
   if(chartH){chartH.destroy();chartH=null}
   $('hist').innerHTML=`
   <div class="row" style="justify-content:space-between"><h2 class="sect" style="margin:0">${ys[0]}–${ys[L]} sales – ${scopeLabel()}</h2>
@@ -501,9 +530,9 @@ function renderHist(){
   <div class="grid2">
     <div class="card"><h2>Top makers – yearly trend</h2>
       <div class="row"><label>Show top <select id="topNh">${[3,5,8,10].map(x=>`<option ${x===topNh?'selected':''}>${x}</option>`).join('')}</select></label> ${modeSel('hmode')}</div>
-      <div class="chartbox" style="height:320px"><canvas id="cvh"></canvas></div></div>
+      <div class="chartbox" style="height:320px"><canvas id="cvh"></canvas></div>${lv?`<div class="sub" style="margin-top:6px">${lvNote(lv)}</div>`:''}</div>
     <div class="card"><h2>Sales by manufacturer</h2><div class="scroll" style="max-height:370px"><table>
-      <thead><tr><th class="l">Manufacturer</th>${ys.map(y=>`<th>${y}</th>`).join('')}<th>${ys[L]} vs ${ys[L-1]}</th><th>Total</th></tr></thead><tbody>${mrows}</tbody></table></div></div>
+      <thead><tr><th class="l">Manufacturer</th>${ys.map(y=>`<th>${y}</th>`).join('')}<th>${ys[L]} vs ${ys[L-1]}</th><th>Total</th>${lv?`<th>${lv.year} YTD</th><th title="Change in daily average vs ${lv.baseYear}, same offices">Daily avg Δ</th>`:''}</tr></thead><tbody>${mrows}</tbody></table></div></div>
   </div>`;
   $('topNh').onchange=e=>{topNh=+e.target.value;drawHistChart()};
   $('hmode').onchange=e=>{gmode=e.target.value;drawHistChart()};
@@ -515,8 +544,8 @@ function drawHistChart(){
   const {mk,mkeys}=state==='KL'?histData():yData(), ys=state==='KL'?H.years:yData().ys;
   const dark=matchMedia('(prefers-color-scheme:dark)').matches, tick=dark?'#9aa3b5':'#6b7385', grid=dark?'#2a3140':'#e3e6ec';
   if(chartH)chartH.destroy();
-  const g=gmode==='growth';
-  chartH=new Chart($('cvh'),{type:'line',data:{labels:g?ys.slice(1):ys,datasets:mkeys.slice(0,topNh).map((k,i)=>({label:short(k),data:g?growthA(mk[k]).slice(1):mk[k],spanGaps:true,borderColor:PAL[i%PAL.length],backgroundColor:PAL[i%PAL.length],tension:.25,pointRadius:3,borderWidth:2}))},
+  const g=gmode==='growth',lv=live26(state,scope),lastIx=(g?ys.length-1:ys.length);
+  chartH=new Chart($('cvh'),{type:'line',data:{labels:[...(g?ys.slice(1):ys),...(lv?[lv.year+' YTD']:[])],datasets:mkeys.slice(0,topNh).map((k,i)=>({label:short(k),data:[...(g?growthA(mk[k]).slice(1):mk[k]),...(lv?[g?lv.g(k):(lv.mk[k]||0)]:[])],spanGaps:true,segment:{borderDash:c=>lv&&c.p1DataIndex===lastIx?[6,5]:undefined},borderColor:PAL[i%PAL.length],backgroundColor:PAL[i%PAL.length],tension:.25,pointRadius:3,borderWidth:2}))},
     options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
       plugins:{legend:{position:'bottom',labels:{color:tick,usePointStyle:true}},tooltip:{callbacks:{label:tipLabel(gmode)}}},
       scales:chartScales(gmode,tick,grid,'Growth vs previous year (%)')}});
@@ -531,8 +560,8 @@ function renderYearly(){
   if(chartH){chartH.destroy();chartH=null}
   if(!db.yearly[state]){$('hist').innerHTML='';return}
   const {mk,mkeys,ys,tot,r}=yData(),L=ys.length-1,SN=stateName(state);
-  const topL=[...mkeys].sort((a,b)=>mk[b][L]-mk[a][L])[0];
-  const mrows=mkeys.map(k=>`<tr><td class="l">${short(k)}</td>${mk[k].map(x=>`<td>${fmt(x)}</td>`).join('')}<td>${pchg(mk[k][L],mk[k][L-1])}</td><td><b>${fmt(sumA(mk[k]))}</b></td></tr>`).join('');
+  const topL=[...mkeys].sort((a,b)=>mk[b][L]-mk[a][L])[0],lv=live26(state,scope);
+  const mrows=mkeys.map(k=>`<tr><td class="l">${short(k)}</td>${mk[k].map(x=>`<td>${fmt(x)}</td>`).join('')}<td>${pchg(mk[k][L],mk[k][L-1])}</td><td><b>${fmt(sumA(mk[k]))}</b></td>${lv?`<td>${fmt(lv.mk[k]||0)}</td><td>${gHtml(lv.g(k))}</td>`:''}</tr>`).join('');
   $('hist').innerHTML=`
   <div class="row" style="justify-content:space-between"><h2 class="sect" style="margin:0">${ys[0]}–${ys[L]} sales – ${SN}</h2>
     <button class="btn ghost" id="dlHist" ${user?'':'disabled'} title="${user?'':'Sign in to download'}">⬇ Download this view (.xlsx)</button></div>
@@ -545,10 +574,10 @@ function renderYearly(){
   <div class="grid2">
     <div class="card"><h2>Top makers – yearly trend</h2>
       <div class="row"><label>Show top <select id="topNh">${[3,5,8,10].map(x=>`<option ${x===topNh?'selected':''}>${x}</option>`).join('')}</select></label> ${modeSel('hmode')}</div>
-      <div class="chartbox" style="height:320px"><canvas id="cvh"></canvas></div></div>
+      <div class="chartbox" style="height:320px"><canvas id="cvh"></canvas></div>${lv?`<div class="sub" style="margin-top:6px">${lvNote(lv)}</div>`:''}</div>
     <div class="card"><h2>Sales by manufacturer</h2><div class="scroll" style="max-height:370px"><table>
-      <thead><tr><th class="l">Manufacturer</th>${ys.map(y=>`<th>${y}</th>`).join('')}<th>${ys[L]} vs ${ys[L-1]}</th><th>Total</th></tr></thead><tbody>${mrows}</tbody>
-      <tfoot><tr><td class="l">${SN} total</td>${tot.map(x=>`<td>${fmt(x)}</td>`).join('')}<td>${L?pchg(tot[L],tot[L-1]):''}</td><td>${fmt(sumA(tot))}</td></tr></tfoot></table></div>
+      <thead><tr><th class="l">Manufacturer</th>${ys.map(y=>`<th>${y}</th>`).join('')}<th>${ys[L]} vs ${ys[L-1]}</th><th>Total</th>${lv?`<th>${lv.year} YTD</th><th title="Change in daily average vs ${lv.baseYear}, same offices">Daily avg Δ</th>`:''}</tr></thead><tbody>${mrows}</tbody>
+      <tfoot><tr><td class="l">${SN} total</td>${tot.map(x=>`<td>${fmt(x)}</td>`).join('')}<td>${L?pchg(tot[L],tot[L-1]):''}</td><td>${fmt(sumA(tot))}</td>${lv?`<td>${fmt(lv.tot)}</td><td>${gHtml(lv.gTot)}</td>`:''}</tr></tfoot></table></div>
       <div class="sub" style="margin-top:6px">Whole-state totals as uploaded (${new Date(r.asof+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}); not split by office.</div></div>
   </div>`;
   $('topNh').onchange=e=>{topNh=+e.target.value;drawHistChart()};
@@ -578,6 +607,7 @@ function xsStates(){
 function xsCompute(){
   const S=xsStates(),codes=Object.keys(S);
   const years=[...new Set(codes.flatMap(c=>S[c].ys))].sort((a,b)=>a-b);
+  const LV={};codes.forEach(c=>LV[c]=live26(c,'ALL'));const anyLv=codes.some(c=>LV[c]),ylab=anyLv?[...years,refMonth().year+' YTD']:years;
   const at=(c,arr,y)=>{const i=S[c].ys.indexOf(y);return i<0?null:(arr[i]||0)};
   const tot={};codes.forEach(c=>{const t=S[c].ys.map((_,i)=>Object.values(S[c].mk).reduce((a,v)=>a+(v[i]||0),0));tot[c]=t});
   const mTot={};codes.forEach(c=>{for(const [k,v] of Object.entries(S[c].mk))mTot[k]=(mTot[k]||0)+sumA(v)});
@@ -589,9 +619,11 @@ function xsCompute(){
     const share=units.map((u,i)=>u==null||!all[i]?null:u/all[i]*100);
     const growth=units.map((u,i)=>i&&u!=null&&units[i-1]?(u/units[i-1]-1)*100:null);
     const lastIx=units.map(u=>u!=null).lastIndexOf(true);
-    return {c,name:S[c].name,units,share,growth,total:sumA(units.map(u=>u||0)),last:lastIx<0?0:units[lastIx]};
+    const total=sumA(units.map(u=>u||0)),last=lastIx<0?0:units[lastIx],lv=LV[c];
+    if(anyLv){units.push(lv?(lv.mk[xsMaker]||0):null);share.push(lv&&lv.tot?(lv.mk[xsMaker]||0)/lv.tot*100:null);growth.push(lv?lv.g(xsMaker):null)}
+    return {c,name:S[c].name,units,share,growth,total,last};
   }).filter(r=>r.total>0).sort((a,b)=>b.last-a.last);
-  return {S,codes,years,makers,rows,mTot};
+  return {S,codes,years:ylab,makers,rows,mTot,anyLv,LV};
 }
 function renderXs(){
   const el=$('xs');if(chartX){chartX.destroy();chartX=null}
@@ -609,7 +641,7 @@ function renderXs(){
       <label>Measure <select id="xsMeasure"><option value="units" ${xsMeasure==='units'?'selected':''}>Units sold</option><option value="share" ${xsMeasure==='share'?'selected':''}>Share of each state's sales (%)</option><option value="growth" ${xsMeasure==='growth'?'selected':''}>Growth vs previous year (%)</option></select></label>
       <label>States <select id="xsTop">${[[5,'Top 5'],[8,'Top 8'],[12,'Top 12'],[0,'All']].map(([v,l])=>`<option value="${v}" ${v===xsTop?'selected':''}>${l}</option>`).join('')}</select></label>
     </div>
-    <div class="sub" style="margin:4px 0 8px">${rows.length} state${rows.length===1?'':'s'} with yearly data for this manufacturer · states ranked by latest-year units · Kerala is the sum of all its offices</div>
+    <div class="sub" style="margin:4px 0 8px">${rows.length} state${rows.length===1?'':'s'} with yearly data for this manufacturer · states ranked by latest full-year units · Kerala is the sum of all its offices${years.some(y=>/YTD/.test(String(y)))?` · ${years[years.length-1]} = uploaded offices only, so it is part-year and not comparable with full years in volume; growth and share use the same offices`:''}</div>
     <div class="chartbox" style="height:340px"><canvas id="cvx"></canvas></div>
   </div>
   <div class="card"><div class="scroll cmpwrap" style="max-height:420px"><table>
