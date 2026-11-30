@@ -42,6 +42,8 @@ select{padding:5px 8px;border-radius:6px;border:1px solid var(--line);background
 .chip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:3px 10px;margin:2px;font-size:12px}
 .chip button{border:0;background:none;color:var(--mute);cursor:pointer;font-size:14px;padding:0}
 .empty{padding:40px;text-align:center;color:var(--mute)}
+tr.grp td,tr.grp td:first-child{font-weight:700;background:var(--head)!important}
+td.ind{padding-left:26px!important}
 .scope{display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
 .scope select{font-size:15px;font-weight:600;padding:8px 10px;min-width:260px;max-width:100%}
 .sect{font-size:14px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:20px 0 10px}
@@ -101,10 +103,11 @@ tbody tr.sel td,.cmpwrap tbody tr.sel td,.cmpwrap tbody tr.sel td.stk,.cmpwrap t
       <div id="msg"></div>
       <details style="margin-top:8px"><summary class="sub" id="chipsSum" style="cursor:pointer">Loaded RTOs</summary><div id="chips" style="margin-top:6px"></div></details>
     </div>
+    <h2 class="sect" id="liveHead"></h2>
+    <div id="dashTop"></div>
     <div id="hist"></div>
     <div id="cmp"></div>
     <div id="xs"></div>
-    <h2 class="sect" id="liveHead"></h2>
     <div id="dash"></div>
   </div>
 </main>
@@ -119,7 +122,7 @@ const SB_URL='https://vjjvrnpmfwjxkkrltefh.supabase.co';
 const SB_KEY='sb_publishable_VzVuDeRk6repPp8Qj1LZKw_IaebK0z5'; // publishable key: safe in browser code; access is enforced by database rules
 const sb=supabase.createClient(SB_URL,SB_KEY);
 let canUpload=false, user=null, H=null, scope='ALL', state='KL', topNh=5, chartH=null;
-let db={rtos:{},yearly:{}}, chart=null, topN=5, gmode='vol', chartX=null, xsMaker='', xsMeasure='units', xsTop=8;
+let db={rtos:{},yearly:{}}, chart=null, topN=5, gmode='vol', rtoDetail='split', chartX=null, xsMaker='', xsMeasure='units', xsTop=8;
 
 const $=id=>document.getElementById(id);
 const fmt=n=>Number(n||0).toLocaleString('en-IN');
@@ -137,6 +140,7 @@ const normCode=c=>{const m=/^([A-Za-z]{2})\s*0*(\d+)$/.exec(String(c).trim());if
 const stateOf=code=>String(code).slice(0,2);
 const stateName=c=>STATES[c]||c;
 const TITLE_RE=/of\s+(.+?)\s*-\s*([A-Z]{2}\s*\d+)\s*,.*?\((\d{4})\)/i;
+const STITLE_RE=/of\s+(.+?)\s*\((\d{4})\)/i;      // whole-state monthly table, no office code
 const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function cellDate(c){
   if(c instanceof Date&&!isNaN(c)) return ymd(new Date(c.getTime()+12*3600e3)); // +12h: SheetJS can land a few seconds before midnight
@@ -152,7 +156,8 @@ function parseSheetBlocks(rows){
   hdrs.forEach(h=>{
     let title=null,asof=null;
     for(let i=prev+1;i<h;i++)for(const c of rows[i]){
-      const t=TITLE_RE.exec(clean(c));if(t)title=t;
+      const t=TITLE_RE.exec(clean(c));if(t)title={name:t[1].trim(),code:normCode(t[2]),year:+t[3]};
+      else{const w=STITLE_RE.exec(clean(c));if(w){const st=matchState(w[1]);if(st)title={name:STATES[st],code:st+':M',year:+w[2]}}}
       const d=cellDate(c);if(d&&(!asof||d>asof))asof=d;
     }
     prev=h;
@@ -164,14 +169,14 @@ function parseSheetBlocks(rows){
     const makers={};
     for(let i=h+1;i<rows.length;i++){
       const r=rows[i];
-      if(r.some(c=>TITLE_RE.test(clean(c))||cellDate(c)))break;          // next table starts
+      if(r.some(c=>TITLE_RE.test(clean(c))||(STITLE_RE.test(clean(c))&&matchState(STITLE_RE.exec(clean(c))[1]))||cellDate(c)))break;          // next table starts
       if(snoCol>=0&&clean(r[snoCol]).toLowerCase()==='s no')break;
       const name=clean(r[nameCol]);
       if(!name||!/^\d+$/.test(clean(r[snoCol]))||/^total/i.test(name))continue;
       makers[name]=MONTHS.map((_,m)=>cols[m]!=null?num(r[cols[m]]):0);
       prev=i;
     }
-    if(Object.keys(makers).length)blocks.push({name:title[1].trim(),code:normCode(title[2]),year:+title[3],asof,makers});
+    if(Object.keys(makers).length)blocks.push({name:title.name,code:title.code,year:title.year,asof,makers});
   });
   return blocks;
 }
@@ -256,13 +261,14 @@ async function handleFiles(files){
       }
       for(const code of codes){
         const p=best[code],asof=p.asof||today,ex=db.rtos[code];
+        if(code==='KL:M'){out.push(`<div class="err">– Kerala whole-state monthly file ignored: Kerala is built from its individual RTO/SRTO files</div>`);continue}
         const note=(skipped[code]||[]).length?` <span class="sub">(older table${skipped[code].length>1?'s':''} ignored: ${skipped[code].map(dl).join(', ')})</span>`:'';
         if(ex&&ex.asof>asof){out.push(`<div class="err">– ${p.name} (${code}): file dated ${dl(asof)} is older than loaded data (${dl(ex.asof)}) – kept the newer data</div>`);continue}
         const row={code,name:p.name,year:p.year,asof,uploaded:new Date().toISOString(),makers:p.makers};
         const {error}=await sb.from('rto_reports').upsert(row,{onConflict:'code'});
         if(error){out.push(`<div class="err">✗ ${p.name} (${code}): ${error.message}</div>`);continue}
         db.rtos[code]=row;
-        out.push(`<div class="ok">✓ ${p.name} (${code}${stateOf(code)!=='KL'?' · '+stateName(stateOf(code)):''})${STATES[stateOf(code)]?'':' <b>(unrecognised state code – saved anyway)</b>'} – data dated ${dl(asof)} – ${Object.keys(p.makers).length} manufacturers${note}</div>`);
+        out.push(`<div class="ok">✓ ${p.name} (${code.endsWith(':M')?'whole state':code+(stateOf(code)!=='KL'?' · '+stateName(stateOf(code)):'')})${STATES[stateOf(code)]?'':' <b>(unrecognised state code – saved anyway)</b>'} – data dated ${dl(asof)} – ${Object.keys(p.makers).length} manufacturers${note}</div>`);
       }
     }catch(e){out.push(`<div class="err">✗ ${f.name}: ${e.message}</div>`);}
   }
@@ -272,10 +278,10 @@ async function handleFiles(files){
 
 /* ---------- aggregation ---------- */
 const everyRto=()=>Object.values(db.rtos).sort((a,b)=>a.code.localeCompare(b.code));   // all states
-const allRtos=()=>everyRto().filter(r=>stateOf(r.code)===state);                          // selected state only
+const allRtos=()=>{const l=everyRto().filter(r=>stateOf(r.code)===state),real=l.filter(r=>!r.code.endsWith(':M'));return real.length?real:l};   // office files win over a whole-state file                          // selected state only
 const statesWithData=()=>new Set(['KL',...everyRto().map(r=>stateOf(r.code)),...Object.keys(db.yearly||{})]);       // Kerala always (built-in history)
 const nice=n=>n.replace(/\s+S?RTO\s*$/i,'').toLowerCase().replace(/(^|[\s-])\w/g,c=>c.toUpperCase());
-const officeType=r=>/SRTO\s*$/i.test(r.name)?'SRTO':'RTO';
+const officeType=r=>r.code.endsWith(':M')?'State':/SRTO\s*$/i.test(r.name)?'SRTO':'RTO';
 const codeDist=()=>H?Object.fromEntries(H.offices.map(o=>[o.c,o.p])):{};
 const rtoList=()=>{const cd=codeDist();return allRtos().filter(r=>scope==='ALL'||(state==='KL'?cd[r.code]===scope:r.code===scope))};
 const latestAsof=()=>allRtos().map(r=>r.asof).sort().pop();
@@ -316,7 +322,8 @@ function render(){
   $('liveHead').innerHTML=`2026 monthly data – ${scopeLabel()} <span style="text-transform:none;letter-spacing:0;${state==='KL'&&rs.length<inScope?'color:var(--down)':''}">· ${covTxt}</span>`;
   if(all.length)$('asof').textContent=`2026 data as of ${new Date(latestAsof()+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})} · ${all.length} RTO${all.length>1?'s':''} uploaded`;
   else $('asof').textContent='No 2026 monthly data loaded';
-  if(!rs.length){$('dash').innerHTML=`<div class="empty">${all.length?`No 2026 monthly data has been uploaded for ${scopeLabel()} yet.`:`No 2026 monthly data yet.${canUpload?' Upload the RTO report files above.':' Ask an uploader to add the latest files.'}`}</div>`;return}
+  $('liveHead').hidden=!rs.length;
+  if(!rs.length){$('dashTop').innerHTML='';$('dash').innerHTML=`<h2 class="sect">2026 monthly data – ${scopeLabel()}</h2><div class="empty">${all.length?`No 2026 monthly data has been uploaded for ${scopeLabel()} yet.`:`No 2026 monthly data yet.${canUpload?' Upload the RTO report files above.':' Ask an uploader to add the latest files.'}`}</div>`;return}
   const {year,cur}=refMonth(), prev=cur-1;
   const latest=new Date(latestAsof()+'T00:00');
   const curL=`${MFULL[cur]} ${year} (till date)`, prevL=prev>=0?`${MFULL[prev]} ${year}`:'–';
@@ -326,31 +333,41 @@ function render(){
   const topC=makers[0], topR=Object.entries(rc).sort((a,b)=>b[1]-a[1])[0];
   const nameOf=c=>db.rtos[c].name;
 
-  const rtoRows=rs.map(r=>`<tr><td>${r.name}</td><td>${fmt(rc[r.code])}</td><td>${fmt(rp[r.code])}</td><td>${delta(rc[r.code],rp[r.code])}</td></tr>`).join('');
+  const trow=(r,cls)=>`<tr><td class="${cls||''}">${nice(r.name)}${r.code.endsWith(':M')?'<span class="tag">whole state</span>':`<span class="tag">${officeType(r)}</span>`}${r.code.endsWith(':M')?'':` <span class="sub">${r.code}</span>`}</td><td>${fmt(rc[r.code])}</td><td>${fmt(rp[r.code])}</td><td>${delta(rc[r.code],rp[r.code])}</td></tr>`;
+  const split=state==='KL'&&H&&rtoDetail==='split', grouped=state==='KL'&&H;
+  let rtoRows;
+  if(grouped){                                   // Kerala: main RTO total, then its RTO + SRTOs
+    const cd=codeDist(),G={};rs.forEach(r=>(G[cd[r.code]]=G[cd[r.code]]||[]).push(r));
+    const gs=Object.keys(G).map(d=>({d,l:G[d],c:sumA(G[d].map(r=>rc[r.code])),p:sumA(G[d].map(r=>rp[r.code])),of:H.offices.filter(o=>o.p===d).length})).sort((a,b)=>b.c-a.c);
+    rtoRows=gs.map(g=>`<tr class="grp"><td>${H.dmeta[g.d].label}<span class="sub"> ${g.l.length}/${g.of} offices</span></td><td>${fmt(g.c)}</td><td>${fmt(g.p)}</td><td>${delta(g.c,g.p)}</td></tr>`+
+      (split?[...g.l].sort((a,b)=>(officeType(a)==='RTO'?0:1)-(officeType(b)==='RTO'?0:1)||rc[b.code]-rc[a.code]).map(r=>trow(r,'ind')).join(''):'')).join('');
+  }else rtoRows=[...rs].sort((a,b)=>rc[b.code]-rc[a.code]).map(r=>trow(r)).join('');
   const mkRows=makers.map(k=>`<tr><td>${short(k)}</td><td>${fmt(mc[k]||0)}</td><td>${fmt(mp[k]||0)}</td><td>${delta(mc[k]||0,mp[k]||0)}</td></tr>`).join('');
 
-  $('dash').innerHTML=`
+  $('dashTop').innerHTML=`
   <div class="kpis">
     <div class="kpi"><div class="l">${curL}</div><div class="v">${fmt(tc)}</div><div class="d sub">registrations, all RTOs</div></div>
     <div class="kpi"><div class="l">${prevL}</div><div class="v">${fmt(tp)}</div><div class="d">${delta(tc,tp)} <span class="sub">daily average vs previous month</span></div></div>
     <div class="kpi"><div class="l">Top maker (${MONTHS[cur]})</div><div class="v" style="font-size:20px">${topC?short(topC):'–'}</div><div class="d sub">${topC?fmt(mc[topC])+' units · '+(tc?(mc[topC]/tc*100).toFixed(1):0)+'%':''}</div></div>
     <div class="kpi"><div class="l">Top RTO (${MONTHS[cur]})</div><div class="v" style="font-size:20px">${topR?nameOf(topR[0]):'–'}</div><div class="d sub">${topR?fmt(topR[1])+' units':''}</div></div>
   </div>
+  <div class="grid2">
+    <div class="card"><h2>${grouped?'Sales by main RTO':'Sales by RTO'}</h2>${grouped?`<div class="row" style="margin:0 0 6px"><label>Detail <select id="rtoDetail"><option value="split" ${rtoDetail==='split'?'selected':''}>Main RTO with its RTO / SRTO split</option><option value="main" ${rtoDetail==='main'?'selected':''}>Main RTOs only</option></select></label></div>`:''}<div class="scroll" style="max-height:560px"><table>
+      <thead><tr><th>${grouped?'Main RTO / office':'RTO'}</th><th>${MONTHS[cur]} (MTD)</th><th>${prev>=0?MONTHS[prev]:'–'}</th><th title="Change in daily average vs previous month">Daily avg Δ</th></tr></thead>
+      <tbody>${rtoRows}</tbody>
+      <tfoot><tr><td>Total</td><td>${fmt(tc)}</td><td>${fmt(tp)}</td><td>${delta(tc,tp)}</td></tr></tfoot></table></div></div>
+    <div class="card"><h2>Sales by manufacturer</h2><div class="scroll" style="max-height:560px"><table>
+      <thead><tr><th>Manufacturer</th><th>${MONTHS[cur]} (MTD)</th><th>${prev>=0?MONTHS[prev]:'–'}</th><th title="Change in daily average vs previous month">Daily avg Δ</th></tr></thead>
+      <tbody>${mkRows}</tbody>
+      <tfoot><tr><td>Total</td><td>${fmt(tc)}</td><td>${fmt(tp)}</td><td>${delta(tc,tp)}</td></tr></tfoot></table></div></div>
+  </div>`;
+  if(grouped)$('rtoDetail').onchange=e=>{rtoDetail=e.target.value;render()};
+  $('dash').innerHTML=`
   <div class="card">
     <h2>Top makers – monthly trend (${year})</h2>
     <div class="row"><label>Show top <select id="topN">${[3,5,8,10].map(n=>`<option ${n===topN?'selected':''}>${n}</option>`).join('')}</select> makers by year-to-date units</label> ${modeSel('lmode')}
     <span class="sub">Dashed segment = current month, still in progress.</span></div>
     <div class="chartbox"><canvas id="cv"></canvas></div>
-  </div>
-  <div class="grid2">
-    <div class="card"><h2>Sales by RTO</h2><div class="scroll"><table>
-      <thead><tr><th>RTO</th><th>${MONTHS[cur]} (MTD)</th><th>${prev>=0?MONTHS[prev]:'–'}</th><th title="Change in daily average vs previous month">Daily avg Δ</th></tr></thead>
-      <tbody>${rtoRows}</tbody>
-      <tfoot><tr><td>Total</td><td>${fmt(tc)}</td><td>${fmt(tp)}</td><td>${delta(tc,tp)}</td></tr></tfoot></table></div></div>
-    <div class="card"><h2>Sales by manufacturer</h2><div class="scroll"><table>
-      <thead><tr><th>Manufacturer</th><th>${MONTHS[cur]} (MTD)</th><th>${prev>=0?MONTHS[prev]:'–'}</th><th title="Change in daily average vs previous month">Daily avg Δ</th></tr></thead>
-      <tbody>${mkRows}</tbody>
-      <tfoot><tr><td>Total</td><td>${fmt(tc)}</td><td>${fmt(tp)}</td><td>${delta(tc,tp)}</td></tr></tfoot></table></div></div>
   </div>`;
   $('topN').onchange=e=>{topN=+e.target.value;drawChart()};
   $('lmode').onchange=e=>{gmode=e.target.value;drawChart()};
@@ -423,7 +440,7 @@ function buildStateUI(){                    // State dropdown appears only when 
   scopeSig=sig;
   $('scope').innerHTML=state==='KL'
     ?'<option value="ALL">Kerala – all RTOs</option>'+H.districts.map(d=>`<option value="${d}">${H.dmeta[d].label}</option>`).join('')
-    :`<option value="ALL">${stateName(state)}${allRtos().length?` – all uploaded offices (${allRtos().length})`:''}</option>`+allRtos().map(r=>`<option value="${r.code}">${nice(r.name)} (${r.code})</option>`).join('');
+    :`<option value="ALL">${stateName(state)}${allRtos().length?` – all uploaded offices (${allRtos().length})`:''}</option>`+allRtos().map(r=>`<option value="${r.code}">${r.code.endsWith(':M')?nice(r.name)+' – whole state':nice(r.name)+' ('+r.code+')'}</option>`).join('');
   if(![...$('scope').options].some(o=>o.value===scope))scope='ALL';
   $('scope').value=scope;
 }
