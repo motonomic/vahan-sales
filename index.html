@@ -121,14 +121,14 @@ const SB_URL='https://vjjvrnpmfwjxkkrltefh.supabase.co';
 const SB_KEY='sb_publishable_VzVuDeRk6repPp8Qj1LZKw_IaebK0z5'; // publishable key: safe in browser code; access is enforced by database rules
 const sb=supabase.createClient(SB_URL,SB_KEY);
 let canUpload=false, user=null, H=null, scope='ALL', state='KL', topNh=5, chartH=null;
-let db={rtos:{},yearly:{}}, chart=null, topN=5, gmode='vol', rtoDetail='main', pngData=null, WATERMARK='motomoto.in', chartX=null, xsMaker='', xsMeasure='units', xsTop=8;
+let db={rtos:{},yearly:{}}, chart=null, topN=5, gmode='vol', rtoDetail='main', pngData=null, WATERMARK='canmoto.in', chartX=null, xsMaker='', xsMeasure='units', xsTop=8;
 
 const $=id=>document.getElementById(id);
 const fmt=n=>Number(n||0).toLocaleString('en-IN');
 const clean=s=>String(s==null?'':s).replace(/ /g,' ').trim();
 const num=v=>{const n=parseInt(String(v==null?'':v).replace(/[^\d-]/g,''),10);return isNaN(n)?0:n};
 const short=n=>n.replace(/\(UNIT OF EICHER LTD\)/,'').replace(/\(IMPORTER:.*\)/,'(Imp.)').replace(/\(P\)/,'')
-  .replace(/\(\s*\)/g,'').replace(/\b(PVT|PRIVATE|LTD|LIMITED|COMPANY|INDIA)\b\.?/g,'').replace(/\s+/g,' ').trim()
+  .replace(/\b(PVT|PRIVATE|LTD|LIMITED|COMPANY|INDIA)\b\.?/g,'').replace(/\(\s*\)/g,'').replace(/\s+/g,' ').trim()
   .toLowerCase().replace(/(^|[\s-])\w/g,c=>c.toUpperCase()).replace(/\b(Tvs|Bmw|Ola|Klb|Rgm)\b/g,m=>m.toUpperCase());
 
 /* ---------- parse reports (any layout: several sheets, several dated tables per sheet) ---------- */
@@ -385,7 +385,7 @@ function render(){
       <tbody>${rtoRows}</tbody>
       <tfoot><tr><td>Total</td><td>${fmt(tc)}</td><td>${fmt(tp)}</td><td>${delta(tc,tp)}</td></tr></tfoot></table></div></div>
     <div class="card"><div class="row" style="justify-content:space-between;margin:0 0 8px"><h2 style="margin:0">Sales by manufacturer</h2>
-      <button class="btn ghost" id="dlPng" ${user?'':'disabled'} title="${user?'Download this table as an image':'Sign in to download'}">⬇ Download image (.png)</button></div><div class="scroll" style="max-height:560px"><table>
+      <button class="btn ghost" id="dlPng" title="Download this table as an image">⬇ Download image (.png)</button></div><div class="scroll" style="max-height:560px"><table>
       <thead><tr><th>Manufacturer</th><th>${MONTHS[cur]} (MTD)</th><th>${prev>=0?MONTHS[prev]:'–'}</th><th title="Change in daily average vs previous month">Daily avg Δ</th></tr></thead>
       <tbody>${mkRows}</tbody>
       <tfoot><tr><td>Total</td><td>${fmt(tc)}</td><td>${fmt(tp)}</td><td>${delta(tc,tp)}</td></tr></tfoot></table></div></div>
@@ -781,27 +781,34 @@ document.addEventListener('click',e=>{
 
 /* ---------- report download ---------- */
 function downloadPng(){
-  if(!user||!pngData)return;
-  const d=pngData,S=2,W=900,PAD=28,RH=34,HEAD=118,rows=d.rows,H=HEAD+RH*(rows.length+2)+70;
-  const c=document.createElement('canvas');c.width=W*S;c.height=H*S;const x=c.getContext('2d');x.scale(S,S);
+  if(!pngData)return;                                   // open to everyone, signed in or not
+  const d=pngData,S=3,W=480,PAD=14,RH=38,rows=d.rows.filter(r=>r.a||r.b);
   const F='-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
-  x.fillStyle='#fff';x.fillRect(0,0,W,H);
-  x.textBaseline='middle';x.fillStyle='#1b2333';x.font=`700 22px ${F}`;x.textAlign='left';x.fillText(d.title,PAD,PAD+8);
-  x.fillStyle='#6b7385';x.font=`400 14px ${F}`;x.fillText(`${d.scope} · data as of ${d.asof} · change = daily average vs previous month`,PAD,PAD+36);
-  const cx=[PAD,W-PAD-250,W-PAD-130,W-PAD];           // name | current | previous | change (right edges for numbers)
-  let y=HEAD-RH/2+8;
-  x.fillStyle='#eef1f7';x.fillRect(PAD-8,y-RH/2,W-2*PAD+16,RH);
-  x.fillStyle='#394155';x.font=`700 13px ${F}`;x.textAlign='left';x.fillText('Manufacturer',cx[0],y);
-  x.textAlign='right';x.fillText(d.curL,cx[1],y);x.fillText(d.prevL,cx[2],y);x.fillText('Daily avg Δ',cx[3],y);
+  const m=document.createElement('canvas').getContext('2d');
+  const wrap=(t,font,max)=>{m.font=font;const out=[];let cur='';for(const w of t.split(' ')){const tr=cur?cur+' '+w:w;if(m.measureText(tr).width>max&&cur){out.push(cur);cur=w}else cur=tr}if(cur)out.push(cur);return out};
+  const fit=(t,font,max)=>{m.font=font;if(m.measureText(t).width<=max)return t;while(t.length>1&&m.measureText(t+'…').width>max)t=t.slice(0,-1);return t.trim()+'…'};
+  const tFont=`700 21px ${F}`,sFont=`400 13.5px ${F}`;
+  const tl=wrap(d.title,tFont,W-2*PAD),sl=wrap(`${d.scope} · data as of ${d.asof}`,sFont,W-2*PAD);
+  const TOP=PAD+tl.length*27+sl.length*19+8+RH/2+6,H=TOP+RH*(rows.length+1)+RH/2+58;
+  const c=document.createElement('canvas');c.width=W*S;c.height=H*S;const x=c.getContext('2d');x.scale(S,S);
+  x.fillStyle='#fff';x.fillRect(0,0,W,H);x.textBaseline='middle';x.textAlign='left';
+  let ty=PAD+13;x.fillStyle='#1b2333';x.font=tFont;tl.forEach(l=>{x.fillText(l,PAD,ty);ty+=27});
+  ty-=5;x.fillStyle='#6b7385';x.font=sFont;sl.forEach(l=>{x.fillText(l,PAD,ty);ty+=19});
+  const cx=[PAD+10,W-PAD-158,W-PAD-92,W-PAD-10];        // name | current | previous | change (right edges for numbers)
+  let y=TOP;
+  x.fillStyle='#1f3a8a';x.fillRect(PAD,y-RH/2,W-2*PAD,RH);
+  x.fillStyle='#fff';x.font=`700 12.5px ${F}`;x.textAlign='left';x.fillText('Manufacturer',cx[0],y);
+  x.textAlign='right';x.fillText(d.curL,cx[1],y);x.fillText(d.prevL,cx[2],y);x.fillText('Δ daily avg',cx[3],y);
   const pctTxt=g=>g==null?'–':`${g>=0?'▲':'▼'} ${Math.abs(g).toFixed(1)}%`,pctCol=g=>g==null?'#6b7385':g>=0?'#1e8e3e':'#c5221f';
-  const line=(r,bold,fill)=>{y+=RH;if(fill){x.fillStyle=fill;x.fillRect(PAD-8,y-RH/2,W-2*PAD+16,RH)}else{x.strokeStyle='#e6e9f0';x.beginPath();x.moveTo(PAD-8,y+RH/2);x.lineTo(W-PAD+8,y+RH/2);x.stroke()}
-    x.fillStyle='#1b2333';x.font=`${bold?700:400} 14px ${F}`;x.textAlign='left';x.fillText(r.n,cx[0],y);
-    x.textAlign='right';x.fillText(fmt(r.a),cx[1],y);x.fillText(fmt(r.b),cx[2],y);x.fillStyle=pctCol(r.g);x.fillText(pctTxt(r.g),cx[3],y)};
-  rows.forEach(r=>line(r,false));
-  line({n:'Total',a:d.ta,b:d.tb,g:d.tg},true,'#eef1f7');
-  // timestamp at the bottom
+  const nameMax=cx[1]-cx[0]-76;
+  const line=(r,i,total)=>{y+=RH;x.fillStyle=total?'#cfd8ee':(i%2?'#eef2fb':'#ffffff');x.fillRect(PAD,y-RH/2,W-2*PAD,RH);
+    let fs=15,f;do{f=`${total?700:400} ${fs}px ${F}`;m.font=f;fs-=.5}while(m.measureText(r.n).width>nameMax&&fs>=12.5);
+    x.fillStyle='#1b2333';x.font=f;x.textAlign='left';x.fillText(fit(r.n,f,nameMax),cx[0],y);x.font=`${total?700:400} 15px ${F}`;
+    x.textAlign='right';x.fillText(fmt(r.a),cx[1],y);x.fillText(fmt(r.b),cx[2],y);x.fillStyle=pctCol(r.g);x.font=`${total?700:500} 14px ${F}`;x.fillText(pctTxt(r.g),cx[3],y)};
+  rows.forEach((r,i)=>line(r,i,false));
+  line({n:'Total',a:d.ta,b:d.tb,g:d.tg},0,true);
   const now=new Date(),ts=now.toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true});
-  x.textBaseline='middle';x.textAlign='left';x.fillStyle='#6b7385';x.font=`400 12px ${F}`;x.fillText(`Generated ${ts} · ${WATERMARK}`,PAD,H-26);
+  x.textAlign='left';x.fillStyle='#6b7385';x.font=`400 12px ${F}`;x.fillText(`Change = daily average vs previous month`,PAD,H-40);x.fillText(`Generated ${ts} · ${WATERMARK}`,PAD,H-20);
   c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);const p=n=>String(n).padStart(2,'0');
     a.download=`${slug(d.scope)}_sales_by_manufacturer_${now.getFullYear()}${p(now.getMonth()+1)}${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)},'image/png');
 }
