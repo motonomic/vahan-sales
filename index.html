@@ -28,8 +28,10 @@ main{max-width:1200px;margin:0 auto;padding:16px}
 .kpi .l{color:var(--mute);font-size:12px}.kpi .v{font-size:28px;font-weight:700;margin-top:2px}
 .kpi .d{font-size:12px;margin-top:2px}
 .up{color:var(--up)}.down{color:var(--down)}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-@media(max-width:860px){.grid2{grid-template-columns:1fr}}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.grid2>*,.card{min-width:0}
+@media(max-width:860px){.grid2{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){#dashTop table th,#dashTop table td{padding:6px 5px;font-size:12.5px}#dashTop table th{white-space:normal;vertical-align:bottom}#dashTop table td:first-child,#dashTop table th:first-child{white-space:normal;min-width:96px}.card{padding:12px}.scope{position:static}.scope select{min-width:0;width:100%}.scope label{width:100%}}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}
@@ -41,6 +43,7 @@ tfoot td{font-weight:700;background:var(--head)}
 select{padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 .chip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:3px 10px;margin:2px;font-size:12px}
 .chip button{border:0;background:none;color:var(--mute);cursor:pointer;font-size:14px;padding:0}
+button.btn.ghost.wa{padding:6px 10px;display:inline-flex;align-items:center;border-color:#25D366}
 .empty{padding:40px;text-align:center;color:var(--mute)}
 tr.grp td,tr.grp td:first-child{font-weight:700;background:var(--head)!important}
 td.ind{padding-left:26px!important}
@@ -314,6 +317,9 @@ const officeType=r=>r.code.endsWith(':M')?'State':/SRTO\s*$/i.test(r.name)?'SRTO
 const codeDist=()=>H?Object.fromEntries(H.offices.map(o=>[o.c,o.p])):{};
 const rtoList=()=>{const cd=codeDist();return allRtos().filter(r=>scope==='ALL'||(state==='KL'?cd[r.code]===scope:r.code===scope))};
 const latestAsof=()=>allRtos().map(r=>r.asof).sort().pop();
+// source-data date of whatever is selected (state, main RTO or office): the date stated in the file, or the upload date when the file has none
+const fdate=d=>new Date(d+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'});
+const asofText=list=>{const d=list.map(r=>r.asof).filter(Boolean).sort();if(!d.length)return '';const a=d[0],b=d[d.length-1];return a===b?fdate(b):`${fdate(b)} (oldest file ${fdate(a)})`};
 function refMonth(){
   const [y,m]=latestAsof().split('-').map(Number);
   return {year:y,cur:m-1};
@@ -334,7 +340,8 @@ function rtoMonth(m){const o={};for(const r of rtoList())o[r.code]=m<0?0:Object.
 const pct=(a,b)=>b?((a-b)/b*100):null;
 // compare daily averages so a part-month is comparable with a full month
 function dayInfo(){const {year,cur}=refMonth();const last=new Date(year,cur+1,0).getDate();
-  const asof=+latestAsof().slice(8);const dc=Math.min(asof,last);
+  const sc=rtoList().map(r=>r.asof).sort().pop()||latestAsof();   // date of the selected scope's own data
+  const asof=+sc.slice(8);const dc=Math.min(asof,last);
   const dp=cur>0?new Date(year,cur,0).getDate():31;return {dc,dp}}
 const rr=(a,b)=>{const {dc,dp}=dayInfo();return b?((a/dc)/(b/dp)-1)*100:null};
 const delta=(a,b)=>{const p=rr(a,b);if(p==null)return '<span class="sub">–</span>';return `<span class="${p>=0?'up':'down'}">${p>=0?'▲':'▼'} ${Math.abs(p).toFixed(1)}%</span>`};
@@ -347,8 +354,9 @@ function render(){
   $('chipsSum').textContent=`Loaded RTOs: ${every.length} (click to list)`;
   const inScope=(state==='KL'&&H)?H.offices.filter(o=>scope==='ALL'||o.p===scope).length:rs.length;
   const covTxt=state==='KL'?`${rs.length} of ${inScope} offices uploaded${rs.length<inScope?' (partial – totals cover only these)':''}`:`${rs.length} office${rs.length===1?'':'s'} uploaded`;
-  $('liveHead').innerHTML=`2026 monthly data – ${scopeLabel()} <span style="text-transform:none;letter-spacing:0;${state==='KL'&&rs.length<inScope?'color:var(--down)':''}">· ${covTxt}</span>`;
-  if(all.length)$('asof').textContent=`2026 data as of ${new Date(latestAsof()+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})} · ${all.length} RTO${all.length>1?'s':''} uploaded`;
+  const dTxt=rs.length?` · data as of ${asofText(rs)}`:'';
+  $('liveHead').innerHTML=`2026 monthly data – ${scopeLabel()} <span style="text-transform:none;letter-spacing:0;${state==='KL'&&rs.length<inScope?'color:var(--down)':''}">· ${covTxt}${dTxt}</span>`;
+  if(all.length)$('asof').textContent=`${scopeLabel()} · 2026 data as of ${asofText(rs.length?rs:all)}`;
   else $('asof').textContent='No 2026 monthly data loaded';
   $('liveHead').hidden=!rs.length;
   if(!rs.length){$('dashTop').innerHTML='';$('dash').innerHTML=`<h2 class="sect">2026 monthly data – ${scopeLabel()}</h2><div class="empty">${all.length?`No 2026 monthly data has been uploaded for ${scopeLabel()} yet.`:`No 2026 monthly data yet.${canUpload?' Upload the RTO report files above.':' Ask an uploader to add the latest files.'}`}</div>`;return}
@@ -361,13 +369,13 @@ function render(){
   const topC=makers[0], topR=Object.entries(rc).sort((a,b)=>b[1]-a[1])[0];
   const nameOf=c=>db.rtos[c].name;
 
-  const trow=(r,cls)=>`<tr><td class="${cls||''}">${nice(r.name)}${r.code.endsWith(':M')?'<span class="tag">whole state</span>':`<span class="tag">${officeType(r)}</span>`}${r.code.endsWith(':M')?'':` <span class="sub">${r.code}</span>`}</td><td>${fmt(rc[r.code])}</td><td>${fmt(rp[r.code])}</td><td>${delta(rc[r.code],rp[r.code])}</td></tr>`;
+  const trow=(r,cls)=>`<tr><td class="${cls||''}">${nice(r.name)}${r.code.endsWith(':M')?'<span class="tag">whole state</span>':`<span class="tag">${officeType(r)}</span>`}${r.code.endsWith(':M')?` <span class="sub">${fdate(r.asof)}</span>`:` <span class="sub">${r.code} · ${fdate(r.asof)}</span>`}</td><td>${fmt(rc[r.code])}</td><td>${fmt(rp[r.code])}</td><td>${delta(rc[r.code],rp[r.code])}</td></tr>`;
   const split=state==='KL'&&H&&rtoDetail==='split', grouped=state==='KL'&&H;
   let rtoRows;
   if(grouped){                                   // Kerala: main RTO total, then its RTO + SRTOs
     const cd=codeDist(),G={};rs.forEach(r=>(G[cd[r.code]]=G[cd[r.code]]||[]).push(r));
     const gs=Object.keys(G).map(d=>({d,l:G[d],c:sumA(G[d].map(r=>rc[r.code])),p:sumA(G[d].map(r=>rp[r.code])),of:H.offices.filter(o=>o.p===d).length})).sort((a,b)=>b.c-a.c);
-    rtoRows=gs.map(g=>`<tr class="grp"><td>${H.dmeta[g.d].label}<span class="sub"> ${g.l.length}/${g.of} offices</span></td><td>${fmt(g.c)}</td><td>${fmt(g.p)}</td><td>${delta(g.c,g.p)}</td></tr>`+
+    rtoRows=gs.map(g=>`<tr class="grp"><td>${H.dmeta[g.d].label}<span class="sub"> ${g.l.length}/${g.of} offices · ${asofText(g.l)}</span></td><td>${fmt(g.c)}</td><td>${fmt(g.p)}</td><td>${delta(g.c,g.p)}</td></tr>`+
       (split?[...g.l].sort((a,b)=>(officeType(a)==='RTO'?0:1)-(officeType(b)==='RTO'?0:1)||rc[b.code]-rc[a.code]).map(r=>trow(r,'ind')).join(''):'')).join('');
   }else rtoRows=[...rs].sort((a,b)=>rc[b.code]-rc[a.code]).map(r=>trow(r)).join('');
   const mkRows=makers.map(k=>`<tr><td>${short(k)}</td><td>${fmt(mc[k]||0)}</td><td>${fmt(mp[k]||0)}</td><td>${delta(mc[k]||0,mp[k]||0)}</td></tr>`).join('');
@@ -385,15 +393,17 @@ function render(){
       <tbody>${rtoRows}</tbody>
       <tfoot><tr><td>Total</td><td>${fmt(tc)}</td><td>${fmt(tp)}</td><td>${delta(tc,tp)}</td></tr></tfoot></table></div></div>
     <div class="card"><div class="row" style="justify-content:space-between;margin:0 0 8px"><h2 style="margin:0">Sales by manufacturer</h2>
-      <button class="btn ghost" id="dlPng" title="Download this table as an image">⬇ Download image (.png)</button></div><div class="scroll" style="max-height:560px"><table>
+      <span class="row" style="gap:8px;margin:0"><button class="btn ghost" id="dlPng" title="Download this table as an image">⬇ Download image (.png)</button>
+      <button class="btn ghost wa" id="waPng" title="Send this image on WhatsApp" aria-label="Send on WhatsApp"><svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true"><path fill="#25D366" d="M16 3C9 3 3.3 8.6 3.3 15.5c0 2.4.7 4.7 1.9 6.6L3 29l7.1-1.9a12.800 12.800 0 0 0 5.900 1.500C23 28.600 28.700 23 28.700 16 28.700 8.700 23 3 16 3z"/><path fill="#fff" d="M22.200 19.100c-.3-.2-1.900-.9-2.200-1s-.5-.2-.7.200-.8 1-1 1.200-.4.200-.7.100a8.400 8.400 0 0 1-4.100-3.600c-.3-.5.300-.5.900-1.600.1-.2 0-.4 0-.5l-1-2.300c-.2-.6-.5-.5-.7-.5h-.6a1.200 1.200 0 0 0-.9.400 3.700 3.700 0 0 0-1.100 2.700 6.400 6.400 0 0 0 1.300 3.400 14.600 14.600 0 0 0 5.600 4.900c2.100.9 2.900 1 3.900.8a3.300 3.300 0 0 0 2.200-1.500 2.700 2.700 0 0 0 .2-1.500c-.1-.1-.3-.2-.6-.4z"/></svg></button></span></div>
+    <div class="sub" id="waHint" hidden style="margin:0 0 8px">Image saved – WhatsApp is opening. Attach the saved image in the chat you choose.</div><div class="scroll" style="max-height:560px"><table>
       <thead><tr><th>Manufacturer</th><th>${MONTHS[cur]} (MTD)</th><th>${prev>=0?MONTHS[prev]:'–'}</th><th title="Change in daily average vs previous month">Daily avg Δ</th></tr></thead>
       <tbody>${mkRows}</tbody>
       <tfoot><tr><td>Total</td><td>${fmt(tc)}</td><td>${fmt(tp)}</td><td>${delta(tc,tp)}</td></tr></tfoot></table></div></div>
   </div>`;
   if(grouped)$('rtoDetail').onchange=e=>{rtoDetail=e.target.value;render()};
   pngData={scope:scopeLabel(),curL:`${MONTHS[cur]} (MTD)`,prevL:prev>=0?MONTHS[prev]:'–',rows:makers.map(k=>({n:short(k),a:mc[k]||0,b:mp[k]||0,g:rr(mc[k]||0,mp[k]||0)})),ta:tc,tb:tp,tg:rr(tc,tp),
-    asof:new Date(latestAsof()+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),title:`Sales by manufacturer – ${curL}`};
-  $('dlPng').onclick=downloadPng;
+    asof:asofText(rs),title:`Sales by manufacturer – ${curL}`};
+  $('dlPng').onclick=downloadPng;$('waPng').onclick=shareWhatsApp;
   $('dash').innerHTML=`
   <div class="card">
     <h2>Top makers – monthly trend (${year})</h2>
@@ -780,8 +790,8 @@ document.addEventListener('click',e=>{
 });
 
 /* ---------- report download ---------- */
-function downloadPng(){
-  if(!pngData)return;                                   // open to everyone, signed in or not
+function buildPng(){                                    // -> Promise<{blob,name}>
+  if(!pngData)return Promise.reject(new Error('no data'));
   const d=pngData,S=3,W=480,PAD=14,RH=38,rows=d.rows.filter(r=>r.a||r.b);
   const F='-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
   const m=document.createElement('canvas').getContext('2d');
@@ -809,8 +819,24 @@ function downloadPng(){
   line({n:'Total',a:d.ta,b:d.tb,g:d.tg},0,true);
   const now=new Date(),ts=now.toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true});
   x.textAlign='left';x.fillStyle='#6b7385';x.font=`400 12px ${F}`;x.fillText(`Change = daily average vs previous month`,PAD,H-40);x.fillText(`Generated ${ts} · ${WATERMARK}`,PAD,H-20);
-  c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);const p=n=>String(n).padStart(2,'0');
-    a.download=`${slug(d.scope)}_sales_by_manufacturer_${now.getFullYear()}${p(now.getMonth()+1)}${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)},'image/png');
+  const p2=n=>String(n).padStart(2,'0'),name=`${slug(d.scope)}_sales_by_manufacturer_${now.getFullYear()}${p2(now.getMonth()+1)}${p2(now.getDate())}_${p2(now.getHours())}${p2(now.getMinutes())}.png`;
+  return new Promise((ok,no)=>c.toBlob(b=>b?ok({blob:b,name}):no(new Error('image failed')),'image/png'));
+}
+function saveBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+async function downloadPng(){const {blob,name}=await buildPng();saveBlob(blob,name)}
+// WhatsApp: on phones the share sheet takes the image as an attachment and lists WhatsApp (pick a contact there).
+// Browsers that cannot share files (most desktops): save the image and open WhatsApp with a short message, so it can be attached.
+async function shareWhatsApp(){
+  if(!pngData)return;
+  const msg=`${pngData.title} – ${pngData.scope} (data as of ${pngData.asof})\ncanmoto.in`;
+  let img;try{img=await buildPng()}catch(e){return}
+  const file=new File([img.blob],img.name,{type:'image/png'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],text:msg});return}
+  }catch(e){if(e&&e.name==='AbortError')return}                 // user closed the share sheet
+  saveBlob(img.blob,img.name);
+  window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank','noopener');
+  $('waHint').hidden=false;setTimeout(()=>{const h=$('waHint');if(h)h.hidden=true},12000);
 }
 function downloadReport(){
   if(!user)return;
